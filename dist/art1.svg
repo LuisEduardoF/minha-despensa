@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="art" data-art="1" viewBox="0 0 148 151" aria-hidden="true">
+  <circle cx="83" cy="89" r="68" fill="#286764"/>
+  <path d="M28 151V33Q28 23 38 23H127Q137 23 137 33V151" fill="#cb844c"/>
+  <path d="M20 151V30Q20 21 29 21H119Q128 21 128 30V151" fill="#f0b46d"/>
+  <path d="M27 151V32Q27 28 32 28H116Q121 28 121 32V151" fill="#103c3e"/>
+  <path d="M26 29H122V37H26zM26 83H122V91H26z" fill="#0c3133"/>
+  <path d="M18 77h112v8H18zM18 132h112v8H18z" fill="#ffda94"/>
+  <path d="M18 82h112v3H18zM18 137h112v3H18z" fill="#d79351"/>
+  <rect x="33" y="49" width="25" height="28" rx="5" fill="#fdca8a"/>
+  <rect x="33" y="46" width="25" height="6" rx="2" fill="#fb8257"/>
+  <path d="M33 59H58V70H33z" fill="#fff3d4"/><circle cx="45.5" cy="64.5" r="3.6" fill="#e06e3d"/>
+  <rect x="63" y="40" width="23" height="37" rx="5" fill="#c2e2d2"/>
+  <rect x="63" y="38" width="23" height="6" rx="2" fill="#b0d85f"/>
+  <path d="M66 54q4-6 8-1t9 0v19q0 2-2 2H68q-2 0-2-2z" fill="#faf0cd"/>
+  <g stroke="#c49b67" stroke-linecap="round" stroke-width="1.6"><path d="M69 61l2-2m4 5 1 1m3-6 1 1m-10 7 1 2m8 0 1-1"/></g>
+  <path d="M94 77V56Q94 53 98 51L98 45H109V51Q113 53 113 56V77Z" fill="#f6bb50"/>
+  <rect x="97" y="42" width="13" height="5" rx="2" fill="#ff855e"/>
+  <path d="M94 59h19v12H94z" fill="#fff2c7"/><path d="M99 67q1-7 9-6-2 8-9 6" fill="#65a469"/>
+  <path d="M32 109l7-11h15l5 11v23H32z" fill="#8ccbd9"/><path d="M32 109l7-11h15l-7 11z" fill="#e5f3da"/><path d="M47 109l7-11 5 11v23H47z" fill="#5794b3"/><path d="M39 98v-4h15v4" fill="#8ccbd9"/><path d="M40 113q-9 12 0 12t0-12" fill="#fffbdd"/>
+  <path d="M80 116Q55 93 68 94Q74 93 78 104Q79 84 88 93Q94 98 86 107Q104 92 104 104L94 120" fill="#c1e77b"/>
+  <path d="M75 101l8 15m4-6 9-7" stroke="#5aa368" stroke-width="2.5" fill="none"/>
+  <circle cx="104" cy="113" r="11" fill="#ff8054"/><path d="M104 106l-6-4 6 1 4-5-1 6 5 1z" fill="#6fac56"/>
+  <path d="M63 113h54l-6 19H69z" fill="#eba965"/><path d="M63 114h54m-51 7h48m-45 7h42" stroke="#ffda94" stroke-width="4" stroke-linecap="round"/>
+ </svg>
