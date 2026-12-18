@@ -20,4 +20,5 @@
 <dialog id="modal" aria-label="Detalhes"></dialog>
 <div id="toast" role="status" hidden></div>
 <script type="module" src="app.js"></script>
+<script>if('serviceWorker' in navigator){window.addEventListener('load',()=>{navigator.serviceWorker.register('./sw.js').catch(()=>{})})}</script>
 </body></html>
