@@ -10,14 +10,15 @@ export async function inspect(file){
  const scale=Math.min(1,2400/Math.max(img.width,img.height))
  c.width=Math.round(img.width*scale);c.height=Math.round(img.height*scale)
  ctx.drawImage(img,0,0,c.width,c.height)
- let key=''
+ let key='',page=''
  try{
   await script('qr.js','jsQR')
   const a=ctx.getImageData(0,0,c.width,c.height)
-  const qr=jsQR(a.data,c.width,c.height,{inversionAttempts:'dontInvert'})
+  const qr=jsQR(a.data,c.width,c.height,{inversionAttempts:'dontInvert'})||jsQR(a.data,c.width,c.height)
   key=qr?.data.match(/(?:^|\D)(\d{44})(?:\D|$)/)?.[1]||''
+  if(key&&/^https?:\/\//.test(qr.data))page=qr.data
  }catch{}
- return {canvas:c,key}
+ return {canvas:c,key,page}
 }
 function clearPaper(src){
  // Locate the broad light region, keeping margins for product codes and totals.
@@ -95,4 +96,25 @@ export function parse(text){
   out.items.push({raw,qty,unit,cost:Math.round((m[5]?num(m[5]):qty*num(m[4]))*100),rate:num(m[4]),sale:'Não sei'})
  }
  return out
+}
+const text=h=>h.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi,' ').replace(/<[^>]*>/g,' ').replace(/&nbsp;/g,' ').replace(/&#(\d+);/g,(_,n)=>String.fromCharCode(n)).replace(/&amp;/g,'&').replace(/\s+/g,' ').trim()
+const unitOf=u=>({KG:'kg',G:'g',L:'L',LT:'L',ML:'ml'})[(u||'').toUpperCase()]||'un'
+export const PROXY='https://despensa-nfce.SEU-USUARIO.workers.dev/?url='
+export async function fetchNota(qr){
+ const res=await fetch(PROXY+encodeURIComponent(qr))
+ if(!res.ok)throw Error('SEFAZ indisponível')
+ const nota=parseSefaz(await res.text())
+ if(!nota.items.length)throw Error('Nota não encontrada na SEFAZ')
+ return nota
+}
+// Label-based, so it fits the SVRS/standard portal layout (ES, RS, SP, PR…) without depending on CSS classes.
+export function parseSefaz(page){
+ const items=page.split(/(?=<tr\b)/i).map(text).filter(r=>/\(\s*C[óo]d(?:igo)?\.?\s*:/i.test(r)).map(r=>{
+  const qty=num(r.match(/Qtde?[^:]*:\s*([\d.,]+)/i)?.[1]),cost=Math.round(num(r.match(/V(?:l|alor)\.?\s*Total\s*(?:R\$)?\s*:?\s*(?:R\$)?\s*([\d.,]+)/i)?.[1])*100)
+  const rate=num(r.match(/Vl\.?\s*Unit\.?\s*:\s*([\d.,]+)/i)?.[1])
+  return {raw:r.split(/\(\s*C[óo]d/i)[0].trim(),qty,unit:unitOf(r.match(/\bUN\s*:\s*([A-Za-z]+)/i)?.[1]),cost,rate:rate||Math.round(cost/qty)/100,sale:'Não sei'}
+ }).filter(i=>i.raw&&i.qty>0&&i.cost>=0)
+ const all=text(page),dt=all.match(/Emiss[ãa]o:?\s*([0-3]\d)\/([01]\d)\/(20\d\d)/i)||all.match(/\b([0-3]\d)\/([01]\d)\/(20\d\d)\b/)
+ const paid=all.match(/Valor\s*a\s*pagar\s*R?\$?\s*:?\s*([\d.,]+)/i)?.[1]
+ return {store:text(page.match(/class="txtTopo"[^>]*>([\s\S]*?)<\//i)?.[1]||''),date:dt?dt[3]+'-'+dt[2]+'-'+dt[1]:'',items,total:paid?Math.round(num(paid)*100):items.reduce((n,i)=>n+i.cost,0)}
 }

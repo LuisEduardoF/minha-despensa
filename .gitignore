@@ -1,0 +1,4 @@
+.claude/
+agy-*.json
+agy-*.err
+node_modules/
