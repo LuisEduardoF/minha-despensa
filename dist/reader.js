@@ -16,7 +16,7 @@ export async function inspect(file){
   const a=ctx.getImageData(0,0,c.width,c.height)
   const qr=jsQR(a.data,c.width,c.height,{inversionAttempts:'dontInvert'})||jsQR(a.data,c.width,c.height)
   key=qr?.data.match(/(?:^|\D)(\d{44})(?:\D|$)/)?.[1]||''
-  if(key&&/^https?:\/\//.test(qr.data))page=qr.data
+  if(key&&/^https?:$/.test(new URL(qr.data).protocol)&&new URL(qr.data).hostname.endsWith('.gov.br'))page=qr.data
  }catch{}
  return {canvas:c,key,page}
 }
@@ -88,33 +88,25 @@ export function parse(text){
    continue
   }
   if(!/[,.]\d\d$/.test(line)&&/^\d/.test(line)&&/^\d+(?:[.,]\d+)?\s*(?:kg|un|pc|pt|fr|lt|cx)/i.test(lines[j+1]||''))line+=' '+lines[++j]
-  const m=line.match(/^(.*?)\s+(\d+(?:[.,]\d{1,4})?)\s*(kg|un(?:id)?|pc|pt|fr|lt|l|cx|und|fd|pç|g|ml|sc|bd)?\s*[xX×*]\s*(?:R\$\s*)?(\d+[,.]\d{2,4})\s*(?:[=—-]|R\$)?\s*(\d+[.,]\d{2})?\s*[/|]?\s*$/i)
+  // Tolerates OCR noise: any unit (TP, BJ, PO…), '|' read for 1, junk after the x and a garbled line total.
+  const m=line.match(/^(.*?)\s+(\d+(?:[.,]\d{1,4})?|[|Il](?=\s))\s*(?:([a-zç]{1,3})\s*[xX×*][a-z]?|([a-zç]{1,3})\b(?=\s*\d+[,.]\d)|[xX×*][a-z]?)\s*(?:R\$\s*)?(\d+[,.]\d{1,4}|\d{3,4})\b\s*(?:[=—-]|R\$)?\s*(\d+[.,]\d{2}\b)?.*$/i)
   if(!m)continue
-  const raw=m[1].replace(/^\D?\d{3,}\s*/,'').trim()
+  const raw=m[1].replace(/^(?:[^\sA-Za-zÀ-ú]+\s*|\S*\d\S*\s+|\S{1,2}\s+(?=\S*\d))+/,'').trim()
   if(!raw)continue
-  const qty=num(m[2]),unit=({KG:'kg',G:'g',L:'L',LT:'L',ML:'ml'})[(m[3]||'').toUpperCase()]||'un'
-  out.items.push({raw,qty,unit,cost:Math.round((m[5]?num(m[5]):qty*num(m[4]))*100),rate:num(m[4]),sale:'Não sei'})
+  const qty=/^\d/.test(m[2])?num(m[2]):1,rate=num(m[5].replace(/^(\d+)(\d\d)$/,'$1,$2'))
+  out.items.push({raw,qty,unit:unitOf(m[3]||m[4]),cost:Math.round((m[6]?num(m[6]):qty*rate)*100),rate,sale:'Não sei'})
  }
  return out
 }
-const text=h=>h.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi,' ').replace(/<[^>]*>/g,' ').replace(/&nbsp;/g,' ').replace(/&#(\d+);/g,(_,n)=>String.fromCharCode(n)).replace(/&amp;/g,'&').replace(/\s+/g,' ').trim()
-const unitOf=u=>({KG:'kg',G:'g',L:'L',LT:'L',ML:'ml'})[(u||'').toUpperCase()]||'un'
-export const PROXY='https://despensa-nfce.SEU-USUARIO.workers.dev/?url='
-export async function fetchNota(qr){
- const res=await fetch(PROXY+encodeURIComponent(qr))
- if(!res.ok)throw Error('SEFAZ indisponível')
- const nota=parseSefaz(await res.text())
- if(!nota.items.length)throw Error('Nota não encontrada na SEFAZ')
- return nota
-}
-// Label-based, so it fits the SVRS/standard portal layout (ES, RS, SP, PR…) without depending on CSS classes.
-export function parseSefaz(page){
- const items=page.split(/(?=<tr\b)/i).map(text).filter(r=>/\(\s*C[óo]d(?:igo)?\.?\s*:/i.test(r)).map(r=>{
-  const qty=num(r.match(/Qtde?[^:]*:\s*([\d.,]+)/i)?.[1]),cost=Math.round(num(r.match(/V(?:l|alor)\.?\s*Total\s*(?:R\$)?\s*:?\s*(?:R\$)?\s*([\d.,]+)/i)?.[1])*100)
-  const rate=num(r.match(/Vl\.?\s*Unit\.?\s*:\s*([\d.,]+)/i)?.[1])
-  return {raw:r.split(/\(\s*C[óo]d/i)[0].trim(),qty,unit:unitOf(r.match(/\bUN\s*:\s*([A-Za-z]+)/i)?.[1]),cost,rate:rate||Math.round(cost/qty)/100,sale:'Não sei'}
+const unitOf=u=>({KG:'kg',KA:'kg',KQ:'kg',G:'g',L:'L',LT:'L',ML:'ml'})[(u||'').toUpperCase()]||'un'
+// NFC-e XML (downloaded from the SEFAZ portal): exact values, no OCR.
+export function parseXml(xml){
+ const get=(s,t)=>(s.match(new RegExp('<'+t+'\\b[^>]*>([^<]*)</'+t+'>'))?.[1]||'').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&apos;/g,"'").trim()
+ if(!/<infNFe\b/.test(xml))throw Error('Arquivo não é um XML de NFC-e')
+ const items=[...xml.matchAll(/<det\b[\s\S]*?<\/det>/g)].map(([d])=>{
+  const qty=Number(get(d,'qCom')),cost=Math.round((Number(get(d,'vProd'))-Number(get(d,'vDesc')||0))*100)
+  return {raw:get(d,'xProd'),qty,unit:unitOf(get(d,'uCom')),cost,rate:Number(get(d,'vUnCom')),sale:Number(get(d,'vDesc'))>0?'Sim':'Não sei'}
  }).filter(i=>i.raw&&i.qty>0&&i.cost>=0)
- const all=text(page),dt=all.match(/Emiss[ãa]o:?\s*([0-3]\d)\/([01]\d)\/(20\d\d)/i)||all.match(/\b([0-3]\d)\/([01]\d)\/(20\d\d)\b/)
- const paid=all.match(/Valor\s*a\s*pagar\s*R?\$?\s*:?\s*([\d.,]+)/i)?.[1]
- return {store:text(page.match(/class="txtTopo"[^>]*>([\s\S]*?)<\//i)?.[1]||''),date:dt?dt[3]+'-'+dt[2]+'-'+dt[1]:'',items,total:paid?Math.round(num(paid)*100):items.reduce((n,i)=>n+i.cost,0)}
+ const emit=xml.match(/<emit\b[\s\S]*?<\/emit>/)?.[0]||''
+ return {store:get(emit,'xFant')||get(emit,'xNome'),date:(get(xml,'dhEmi')||get(xml,'dEmi')).slice(0,10),items,total:Math.round(Number(get(xml,'vNF'))*100),fiscal:xml.match(/<infNFe\b[^>]*Id="NFe(\d{44})"/)?.[1]||''}
 }
