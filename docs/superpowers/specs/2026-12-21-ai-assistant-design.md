@@ -132,3 +132,21 @@ After `drawDraft()` renders the lines (photo, pasted text, QR or XML), if a key 
 
 - Exact prompt wording, the number of known names sent as examples, how "user edited this field" is tracked
   (e.g. a `data-touched` flag on input), status/error copy, bubble styling consistent with `style.css`.
+
+## Revision (2026-12-21, after user feedback)
+
+Replaces "Receipt form flow" above.
+
+- **Normalize right after extraction, before the form opens** (photo, XML, "Ler texto novamente", and a hand-typed
+  line once its description is filled and its name is empty). The loading screen says "Padronizando nomes com o
+  assistente…"; timeout 20 s, then the form opens with the offline suggestion and a short notice. Why: the user
+  wants the saved receipt to be clean with no later reprocessing; filling after the form opened let a quick Save
+  store raw names.
+- **Store name too**, in the same request: short trade name (`Supermercados BH`, no razão social/CNPJ/LTDA),
+  reusing a saved store name exactly. Branches are not kept apart (my call; the user can ask for that).
+- **No reprocessing:** lines linked to history, texts already asked this session and stores already saved or
+  already asked are never sent; a receipt with only known products makes no request.
+- **Doubt:** each answer carries `sure` and, when unsure, 3 `options` (best first). Unsure lines are outlined and
+  show the options as chips above "Nome do produto" (first option pre-filled); the store gets the same chips.
+  "Vincular ao histórico" stays the way to pick a saved product. Saving is not blocked.
+- Dropped: after-render fill and the "user touched this field" tracking; no retroactive cleanup button.

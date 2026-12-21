@@ -4,10 +4,10 @@ import {norm,pretty,today} from './db.js'
 export const DEFAULT_MODEL='google/gemini-3.1-flash-lite'
 const reais=c=>'R$ '+(c/100).toFixed(2).replace('.',',')
 
-export async function ask(key,model,messages,schema){
+export async function ask(key,model,messages,schema,wait=60000){
  const body={model,messages}
  if(schema)Object.assign(body,{response_format:{type:'json_schema',json_schema:{name:'resposta',strict:true,schema}},provider:{require_parameters:true}})
- const r=await fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(60000)})
+ const r=await fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(wait)})
   .catch(()=>{throw Error('Não consegui falar com o OpenRouter. Confira a internet e tente de novo.')})
  const data=await r.json().catch(()=>({}))
  const known={401:'Chave do OpenRouter inválida.',402:'Sem créditos no OpenRouter ou limite da chave atingido.',429:'Limite de uso do OpenRouter atingido. Tente de novo em instantes.'}
@@ -17,15 +17,22 @@ export async function ask(key,model,messages,schema){
  return text
 }
 
-// Trust boundary: only names for lines we asked about, and only the app's own categories.
-export function clean(answer,raws,categories){
- const asked=new Set(raws.map(norm)),out={}
+// Trust boundary: only names for lines we asked about, only the app's own categories, at most 3 options.
+const text=v=>typeof v==='string'&&v.trim()&&v.trim().length<=160?v.trim():''
+function doubt(a){
+ const name=text(a?.name)
+ if(!name)return null
+ const options=[...new Set([name,...(Array.isArray(a.options)?a.options:[]).map(text).filter(Boolean)])].slice(0,3)
+ const sure=a.sure!==false||options.length<2
+ return {name,sure,options:sure?[]:options}
+}
+export function clean(answer,raws,categories,store=''){
+ const asked=new Set(raws.map(norm)),items={}
  for(const a of Array.isArray(answer?.items)?answer.items:[]){
-  const name=typeof a?.name==='string'?a.name.trim():''
-  if(typeof a?.raw!=='string'||!asked.has(norm(a.raw))||!name||name.length>160||!categories.includes(a.cat))continue
-  out[norm(a.raw)]={name,cat:a.cat}
+  const g=doubt(a)
+  if(g&&typeof a.raw==='string'&&asked.has(norm(a.raw))&&categories.includes(a.cat))items[norm(a.raw)]={...g,cat:a.cat}
  }
- return out
+ return {items,store:store?doubt(answer?.store):null}
 }
 
 const style=`Você normaliza descrições de itens de notas fiscais de supermercado brasileiras em nomes de lista de compras, em português.
@@ -34,16 +41,27 @@ const style=`Você normaliza descrições de itens de notas fiscais de supermerc
 - Tamanhos: 2L, 1,5L, 500ml, 500g, 1kg, pacotes 12x350ml. Sem tamanho para hortifruti vendido por peso ("Tomate", "Laranja Pera").
 - Remova códigos da loja, ruído de leitura e palavras repetidas.
 - Se o produto for o mesmo de um nome já conhecido, repita esse nome exatamente.
-- Escolha a categoria só entre as permitidas. Devolva "raw" exatamente como recebido.`
+- Escolha a categoria só entre as permitidas. Devolva "raw" exatamente como recebido.
+- sure=false quando a descrição for ambígua ou parecer ruído de leitura; então dê 3 nomes possíveis em "options", o mais provável primeiro (pode incluir um nome já conhecido). Com sure=true, "options" fica vazio.
+- Loja (quando pedida): nome comercial curto, sem razão social, CNPJ, LTDA, S.A, "COM. DE ALIMENTOS" e afins (ex. "Supermercados BH"). Se for uma loja já conhecida, repita o nome exatamente. Mesma regra de sure/options.`
 
-export async function guess(key,model,lines,categories,known){
- const schema={type:'object',additionalProperties:false,required:['items'],properties:{items:{type:'array',items:{type:'object',additionalProperties:false,required:['raw','name','cat'],
-  properties:{raw:{type:'string'},name:{type:'string'},cat:{type:'string',enum:categories}}}}}}
- const user='Categorias permitidas: '+categories.join(', ')+'\nNomes já conhecidos: '+(known.slice(0,300).join('; ')||'nenhum')+'\nItens (descrição | unidade):\n'+lines.map(l=>l.raw+' | '+l.unit).join('\n')
- const text=await ask(key,model,[{role:'system',content:style},{role:'user',content:user}],schema)
+const guessSchema=(categories,store)=>{
+ const named={name:{type:'string'},sure:{type:'boolean'},options:{type:'array',items:{type:'string'}}}
+ const props={items:{type:'array',items:{type:'object',additionalProperties:false,required:['raw','name','cat','sure','options'],
+  properties:{raw:{type:'string'},...named,cat:{type:'string',enum:categories}}}}}
+ if(store)props.store={type:'object',additionalProperties:false,required:['name','sure','options'],properties:named}
+ return {type:'object',additionalProperties:false,required:Object.keys(props),properties:props}
+}
+
+// One request for the whole receipt: product lines plus (optionally) the store name.
+export async function guess(key,model,{lines,store=''},{categories,names=[],stores=[]}){
+ const user='Categorias permitidas: '+categories.join(', ')+'\nNomes já conhecidos: '+(names.slice(0,300).join('; ')||'nenhum')+
+  (store?'\nLojas já conhecidas: '+(stores.join('; ')||'nenhuma')+'\nLoja na nota: '+store:'')+
+  '\nItens (descrição | unidade):\n'+(lines.map(l=>l.raw+' | '+l.unit).join('\n')||'nenhum')
+ const reply=await ask(key,model,[{role:'system',content:style},{role:'user',content:user}],guessSchema(categories,store),20000)
  let answer
- try{answer=JSON.parse(text)}catch{throw Error('O modelo devolveu uma resposta inválida. Tente outro modelo.')}
- return clean(answer,lines.map(l=>l.raw),categories)
+ try{answer=JSON.parse(reply)}catch{throw Error('O modelo devolveu uma resposta inválida. Tente outro modelo.')}
+ return clean(answer,lines.map(l=>l.raw),categories,store)
 }
 
 // shortcut: sends the newest `max` purchase lines as plain text; summarize per product if history outgrows that.
