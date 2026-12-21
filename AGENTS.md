@@ -17,7 +17,8 @@ Static PWA in `dist/` (no build step; files are served as-is from GitHub Pages) 
 
 ## Assistant (OpenRouter)
 - `dist/ai.js`: optional; the user pastes an OpenRouter key under Meus dados → Assistente (stored in `localStorage.ai_key`, not in backups, sent only to OpenRouter). Default model `google/gemini-3.1-flash-lite`, editable there.
-- On a new receipt it guesses name + category for lines not linked to history (one request, answers checked by `clean()`), and the 💬 bubble answers questions using stock + purchase history.
+- Right after a receipt is read (photo, XML, "Ler texto novamente", or a line typed by hand) and before the form opens, one request normalizes product names + categories and the store name, so what gets saved is already clean. Lines linked to history, texts already asked this session and stores already saved are never sent. When the model is unsure it returns 3 options, shown as chips; "Vincular ao histórico" still picks a saved product. Answers are checked by `clean()`.
+- The 💬 bubble answers questions using stock + purchase history.
 - The key is protected only by its OpenRouter spending limit (every github.io page of the account shares the origin).
 
 ## Normalizing product names (laptop database)

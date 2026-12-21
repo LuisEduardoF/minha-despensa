@@ -5,8 +5,20 @@ import {ask,clean,context} from '../dist/ai.js'
 const cats=['Bebidas','Mercearia']
 
 test('clean keeps valid answers keyed like the phone', ()=>{
- const out=clean({items:[{raw:'REFR C COLA Z/AC 2L',name:' Refrigerante Coca-Cola Zero 2L ',cat:'Bebidas'}]},['refr c cola z/ac 2l'],cats)
- assert.deepEqual(out,{'refr c cola z/ac 2l':{name:'Refrigerante Coca-Cola Zero 2L',cat:'Bebidas'}})
+ const out=clean({items:[{raw:'REFR C COLA Z/AC 2L',name:' Refrigerante Coca-Cola Zero 2L ',cat:'Bebidas',sure:true,options:[]}]},['refr c cola z/ac 2l'],cats)
+ assert.deepEqual(out.items,{'refr c cola z/ac 2l':{name:'Refrigerante Coca-Cola Zero 2L',cat:'Bebidas',sure:true,options:[]}})
+ assert.equal(out.store,null)
+})
+
+test('clean turns doubt into up to 3 distinct options, best first', ()=>{
+ const out=clean({items:[{raw:'QUO VENEZA RAL 506',name:'Queijo Ralado Veneza 50g',cat:'Mercearia',sure:false,options:['Queijo Ralado Veneza 50g',' Queijo Veneza 506g ','','Quiabo Veneza 500g','Outro']}],
+  store:{name:'Supermercados BH',sure:false,options:['Supermercados BH','BH Supermercados']}},['QUO VENEZA RAL 506'],cats,'SUPERMERCADOS BH COM. DE ALIMENTOS S.A')
+ assert.deepEqual(out.items['quo veneza ral 506'].options,['Queijo Ralado Veneza 50g','Queijo Veneza 506g','Quiabo Veneza 500g'])
+ assert.equal(out.items['quo veneza ral 506'].sure,false)
+ assert.deepEqual(out.store,{name:'Supermercados BH',sure:false,options:['Supermercados BH','BH Supermercados']})
+ const lone=clean({items:[{raw:'A',name:'Arroz',cat:'Mercearia',sure:false,options:[]}]},['A'],cats)
+ assert.deepEqual(lone.items.a,{name:'Arroz',cat:'Mercearia',sure:true,options:[]})
+ assert.equal(clean({items:[],store:{name:'X'}},[],cats,'').store,null)
 })
 
 test('clean drops anything it did not ask for or cannot trust', ()=>{
@@ -17,9 +29,9 @@ test('clean drops anything it did not ask for or cannot trust', ()=>{
   {raw:'CAFE',name:'x'.repeat(161),cat:'Mercearia'},
   null,
  ]},['ARROZ','FEIJ','CAFE'],cats)
- assert.deepEqual(out,{})
- assert.deepEqual(clean('nope',['A'],cats),{})
- assert.deepEqual(clean({items:'x'},['A'],cats),{})
+ assert.deepEqual(out.items,{})
+ assert.deepEqual(clean('nope',['A'],cats).items,{})
+ assert.deepEqual(clean({items:'x'},['A'],cats).items,{})
 })
 
 test('context lists stock and caps purchase lines', ()=>{

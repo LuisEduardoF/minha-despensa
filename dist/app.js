@@ -19,7 +19,7 @@ const labels=['Notas','Estoque','Preços']
 function toast(msg){const t=$('#toast');t.textContent=msg;t.hidden=false;clearTimeout(timer);timer=setTimeout(()=>t.hidden=true,4200)}
 // Optional laptop server (see server/): reads photos and keeps receipts; the app works the same without it.
 const server=()=>localStorage.getItem('server')||''
-let learned={}
+let learned={},namesReady=Promise.resolve()
 async function laptop(path,init={}){
  const r=await fetch(server()+path,{...init,signal:AbortSignal.timeout(init.body instanceof Blob?120000:8000)}).catch(()=>{throw Error('Não consegui falar com o notebook. Ele está ligado, com o servidor aberto e no Tailscale?')})
  if(!r.ok)throw Error((await r.json().catch(()=>({}))).error||'Notebook respondeu '+r.status)
@@ -129,7 +129,7 @@ async function receipt(n){
 }
 function begin(file){
  draft={file,date:today(),store:'',total:0,text:'',items:[],fiscal:'',hash:'',loading:!!file}
- if(server())laptop('/names').then(n=>{learned=n}).catch(()=>{})
+ if(server())namesReady=laptop('/names').then(n=>{learned=n}).catch(()=>{})
  revoke()
  if(file)link=URL.createObjectURL(file)
  render();window.scrollTo(0,0)
@@ -154,29 +154,53 @@ async function take(file){
   const parsed=parse(text)
   Object.assign(draft,parsed,{date:dateOK(parsed.date)?parsed.date:today()})
  }catch(e){if(id===job)draft.failed=true}
+ if(id===job&&!draft.failed)await standardize(id)
  if(id===job){draft.loading=false;drawDraft()}
 }
 async function takeXml(file){
  const nota=parseXml(await file.text())
  if(!nota.items.length)throw Error('Nenhum item encontrado no XML.')
  if(duplicate(rs(),{fiscal:nota.fiscal})){toast('Esta nota fiscal já está salva.');return}
- job++;begin(null)
- Object.assign(draft,nota,{date:dateOK(nota.date)?nota.date:today()});drawDraft()
+ const id=++job;begin(null)
+ Object.assign(draft,nota,{date:dateOK(nota.date)?nota.date:today(),loading:true});drawDraft()
+ await standardize(id)
+ if(id===job){draft.loading=false;drawDraft()}
 }
+// Runs right after extraction, before the form opens, so what gets saved is already clean.
+// Lines linked to history, texts already asked this session and stores already saved never go to the model.
+async function normalize(id,items,store){
+ await namesReady
+ const lines=items.filter(x=>x.raw&&!(norm(x.raw) in guessed)&&!match(x)).map(x=>({raw:x.raw,unit:x.unit||'un'}))
+ const sk='loja:'+norm(store||''),shop=store&&!rs().some(r=>norm(r.store)===norm(store))&&!(sk in guessed)?store:''
+ if(!aiKey()||(!lines.length&&!shop))return guessed[sk]||null
+ if($('#loadingNote'))$('#loadingNote').textContent='Padronizando nomes com o assistente…'
+ const g=await guess(aiKey(),aiModel(),{lines,store:shop},{categories,names:[...new Set([...list.map(p=>p.name),...Object.values(learned)])],stores:[...new Set(rs().map(r=>r.store))]})
+ if(id!==job)return null
+ lines.forEach(l=>guessed[norm(l.raw)]??=null) // asked once: lines the model skipped are not sent again
+ Object.assign(guessed,g.items)
+ if(shop)guessed[sk]=g.store
+ return guessed[sk]||null
+}
+async function standardize(id){
+ try{const g=await normalize(id,draft.items,draft.store);if(g&&id===job)Object.assign(draft,{store:g.name,storeGuess:g})}
+ catch(e){if(id===job)draft.aiError=e.message}
+}
+const chips=(g,action)=>g&&!g.sure?'<div class="pick"><small>Fiquei em dúvida, escolha um nome:</small><div class="chips">'+g.options.map(o=>btn(action,html(o),'chip')).join('')+'</div></div>':''
+// A product already saved under this note text wins (learned name); else match the suggested name, so other abbreviations of it link too.
+const match=x=>{const nice=suggest(x.raw);return list.find(p=>p.unit===base(x.unit||'un')&&p.lines.some(l=>norm(l.i.raw)===norm(x.raw||'')||norm(l.i.name)===norm(x.raw||'')||(nice&&norm(l.i.name)===norm(nice))))}
 const choice=(label,cls,options,v)=>'<label>'+label+'<select class="'+cls+'">'+opts(options,v)+'</select></label>'
 function addLine(x={}){
- const nice=suggest(x.raw)
- // A product already saved under this note text wins (learned name); else match the tidied name, so other abbreviations of it link too.
- const prev=list.find(p=>p.unit===base(x.unit||'un')&&p.lines.some(l=>norm(l.i.raw)===norm(x.raw||'')||norm(l.i.name)===norm(x.raw||'')||(nice&&norm(l.i.name)===norm(nice))))
+ const nice=suggest(x.raw),prev=match(x),k=norm(x.raw||'')
+ const doubt=prev||learned[k]?'':chips(guessed[k],'pick')
  const row=document.createElement('div')
- row.className='receipt-line stack'
+ row.className='receipt-line stack'+(doubt?' unsure':'')
  row.innerHTML='<div class="row"><h3>Produto</h3>'+btn('remove','Remover','plain bad')+'</div>'+
- '<label>Descrição na nota<input class="raw" maxlength="160" value="'+html(x.raw||'')+'" placeholder="Ex. Café 500 g"></label>'+
+ '<label>Descrição na nota<input class="raw" maxlength="160" value="'+html(x.raw||'')+'" placeholder="Ex. Café 500 g"></label>'+doubt+
  '<label>Nome do produto<input class="name" maxlength="160" value="'+html(prev?.name||nice)+'" placeholder="Gerado a partir da descrição"></label>'+
  (list.length?'<label>Vincular ao histórico<select class="existing"><option value="">Usar o nome da nota</option>'+list.map((p,j)=>'<option value="'+j+'" '+(p===prev?'selected':'')+'>'+html(p.name)+' · '+p.unit+'</option>').join('')+'</select></label>':'')+
  '<div class="three"><label>Quantidade<input class="qty" inputmode="decimal" value="'+pretty(x.qty||1)+'"></label>'+choice('Unidade','unit',units,x.unit||'un')+
  '<label>Total (R$)<input class="cost" placeholder="0,00" inputmode="decimal" value="'+(x.cost!=null?format(x.cost):'')+'"></label></div>'+
- '<div class="two"><label>Categoria<input class="category" list="suggest" value="'+html(prev?.cat||guessed[norm(x.raw||'')]?.cat||'Mercearia')+'" maxlength="64"></label>'+choice('Promoção','sale',['Não sei','Sim','Não'],x.sale||'Não sei')+'</div><small class="unitprice"></small>'
+ '<div class="two"><label>Categoria<input class="category" list="suggest" value="'+html(prev?.cat||guessed[k]?.cat||'Mercearia')+'" maxlength="64"></label>'+choice('Promoção','sale',['Não sei','Sim','Não'],x.sale||'Não sei')+'</div><small class="unitprice"></small>'
  row.dataset.rate=x.rate||''
  $('#lines').append(row)
  row.querySelector('.category').disabled=row.querySelector('.name').disabled=!!prev
@@ -200,37 +224,13 @@ function drawDraft(){
  const d=draft
  const header='<div class="row"><h2>'+(d.loading?'Lendo sua nota…':'Conferir nota')+'</h2>'+btn('cancel','Cancelar','plain')+'</div>'
  const picture=d.file?'<a target="_blank" rel="noopener" href="'+link+'"><img id="draftPhoto" alt="Abrir foto da nota" src="'+link+'"></a>':''
- if(d.loading){screenEl.innerHTML=panel(header+picture+'<progress id="progress" max="1"></progress><small>Processando neste aparelho. Na primeira leitura, o celular baixa o leitor de texto em português.</small>'+btn('skip','Pular leitura e preencher à mão'));return}
+ if(d.loading){screenEl.innerHTML=panel(header+picture+'<progress id="progress" max="1"></progress><small id="loadingNote">Processando neste aparelho. Na primeira leitura, o celular baixa o leitor de texto em português.</small>'+btn('skip','Pular leitura e preencher à mão'));return}
  const review=d.file?'<div class="hint"><b>'+(d.items.length?'Confira os itens lidos':'Preencha os itens da nota')+'</b><small>'+(d.failed?'A leitura automática falhou. A foto continua anexada.':'O leitor pode errar ou pular linhas. Confira loja, data, quantidades e preços líquidos.')+'</small></div>':''
+ const ai=d.aiError?'<small class="bad">Nomes sem padronização do assistente: '+html(d.aiError)+'</small>':''
  const sefaz=d.page?'<small><a href="'+html(d.page)+'" target="_blank" rel="noopener">Abrir nota na SEFAZ</a> para conferir os valores ou baixar o XML.</small>':''
- screenEl.innerHTML='<div class="grid"><div class="stack">'+panel(header+picture+review+sefaz+field('Supermercado','store',d.store,'list="stores" maxlength="160" placeholder="Nome da loja"')+'<datalist id="stores">'+opts([...new Set(rs().map(r=>r.store))])+'</datalist><div class="two">'+field('Data da compra','bought',d.date,'type="date" max="'+today()+'"')+field('Valor pago (R$)','expected',d.total?format(d.total):'','placeholder="0,00" inputmode="decimal"')+'</div><details><summary>Texto da nota fiscal</summary><textarea id="rawText" rows="7" placeholder="Cole o texto de uma nota digital aqui">'+html(d.text)+'</textarea>'+btn('reparse','Ler texto novamente','plain')+'</details>')+'</div>'+
- panel('<h2>Itens da compra</h2><small>Use o total de cada linha após os descontos. Para pacotes de tamanhos diferentes, use o peso total em g ou kg.</small><small id="aiStatus" role="status" hidden></small><datalist id="suggest">'+opts([...new Set([...categories,...list.map(p=>p.cat)])])+'</datalist><div id="lines" class="stack"></div>'+btn('add',icon('plus')+'Adicionar produto','soft')+'<div class="row"><b>Soma dos itens</b><b id="sum"></b></div><small id="balance"></small><div role="alert" hidden id="draftError" class="bad"></div>'+btn('save','Salvar nota e atualizar estoque','primary'))+'</div>'
+ screenEl.innerHTML='<div class="grid"><div class="stack">'+panel(header+picture+review+ai+sefaz+field('Supermercado','store',d.store,'list="stores" maxlength="160" placeholder="Nome da loja"')+chips(d.storeGuess,'pickStore')+'<datalist id="stores">'+opts([...new Set(rs().map(r=>r.store))])+'</datalist><div class="two">'+field('Data da compra','bought',d.date,'type="date" max="'+today()+'"')+field('Valor pago (R$)','expected',d.total?format(d.total):'','placeholder="0,00" inputmode="decimal"')+'</div><details><summary>Texto da nota fiscal</summary><textarea id="rawText" rows="7" placeholder="Cole o texto de uma nota digital aqui">'+html(d.text)+'</textarea>'+btn('reparse','Ler texto novamente','plain')+'</details>')+'</div>'+
+ panel('<h2>Itens da compra</h2><small>Use o total de cada linha após os descontos. Para pacotes de tamanhos diferentes, use o peso total em g ou kg.</small><datalist id="suggest">'+opts([...new Set([...categories,...list.map(p=>p.cat)])])+'</datalist><div id="lines" class="stack"></div>'+btn('add',icon('plus')+'Adicionar produto','soft')+'<div class="row"><b>Soma dos itens</b><b id="sum"></b></div><small id="balance"></small><div role="alert" hidden id="draftError" class="bad"></div>'+btn('save','Salvar nota e atualizar estoque','primary'))+'</div>'
  if(d.items.length)d.items.forEach(addLine);else addLine()
- fill()
-}
-// One assistant request per batch of new receipt texts; answers only land in fields the user has not touched.
-async function fill(){
- const d=draft,raw=row=>row.querySelector('.raw').value.trim()
- const lines=draftRows().filter(row=>!row.querySelector('.existing')?.value&&raw(row)&&!(norm(raw(row)) in guessed)).map(row=>({raw:raw(row),unit:row.querySelector('.unit').value}))
- if(!aiKey()||!lines.length)return
- const status=$('#aiStatus')
- lines.forEach(l=>guessed[norm(l.raw)]=null)
- status.hidden=false;status.textContent='Sugerindo nomes e categorias…'
- try{Object.assign(guessed,await guess(aiKey(),aiModel(),lines,categories,list.map(p=>p.name)))}
- catch(e){
-  lines.forEach(l=>{if(guessed[norm(l.raw)]===null)delete guessed[norm(l.raw)]})
-  status.textContent='Sem sugestões do assistente: '+e.message
-  return
- }
- if(draft!==d)return
- for(const row of draftRows()){
-  const g=guessed[norm(raw(row))],name=row.querySelector('.name'),cat=row.querySelector('.category')
-  if(!g||row.querySelector('.existing')?.value)continue
-  if(!name.dataset.touched&&!learned[norm(raw(row))])name.value=g.name
-  // saveDraft keeps a saved product's category, so show that one when the name matches it
-  if(!cat.dataset.touched)cat.value=list.find(p=>key(p)===key({name:name.value,unit:row.querySelector('.unit').value}))?.cat||g.cat
- }
- status.hidden=true
 }
 async function saveDraft(){
  const r={id:crypto.randomUUID(),date:$('#bought').value,store:$('#store').value.trim(),hash:draft.hash,fiscal:draft.fiscal,items:[],hasPhoto:!!draft.file}
@@ -277,11 +277,14 @@ async function act(b){
   const text=$('#rawText').value,p=parse(text)
   if(!p.items.length){alert('Não consegui identificar as linhas. Preencha os produtos à mão.');return}
   if(!confirm('Substituir os itens atuais pelos itens lidos?'))return
+  if(aiKey())toast('Padronizando nomes com o assistente…')
+  const id=job,g=await normalize(id,p.items,p.store).catch(e=>{warn(e.message);return null})
+  if(id!==job)return
   $('#lines').innerHTML='';p.items.forEach(addLine)
-  if(p.store)$('#store').value=p.store
+  if(p.store)$('#store').value=g?.name||p.store
   if(dateOK(p.date))$('#bought').value=p.date
   if(p.total)$('#expected').value=format(p.total)
-  calc();fill();break}
+  calc();break}
  case 'stock':selected=n;piece=Math.max(0,list[n].lines.findIndex(l=>l.i.left>0));stock();break
  case 'prices':selected=n;prices();break
  case 'edit':edit();break
@@ -321,6 +324,9 @@ async function act(b){
   $('#assist').hidden=!k||!!draft
   if(k){await ask(k,aiModel(),[{role:'user',content:'Responda apenas: ok'}]);toast('Assistente conectado')}else toast('Assistente desligado')
   break}
+ case 'pick':case 'pickStore':
+  (action==='pick'?b.closest('.receipt-line').querySelector('.name'):$('#store')).value=b.textContent
+  b.parentElement.querySelectorAll('.chip').forEach(x=>x.classList.toggle('selected',x===b));break
  case 'chat':
   chat=[]
   dialog('Assistente','<div id="talk" class="stack" aria-live="polite"><p class="msg">Pergunte sobre receitas, estoque, preços ou gastos.</p></div><div class="row"><input id="ask" aria-label="Sua pergunta" placeholder="Ex. o que dá pra cozinhar hoje?" maxlength="1000" enterkeyhint="send">'+btn('ask','Enviar','primary')+'</div>')
@@ -354,7 +360,6 @@ document.addEventListener('input',e=>{
   $('#date').parentElement.firstChild.textContent=num($('#left').value)?'Data da atualização':'Acabou em'
  }
  if(el.id==='expected'||el.closest('.receipt-line'))calc()
- if(el.matches('.receipt-line .name, .receipt-line .category'))el.dataset.touched='1'
 })
 document.addEventListener('keydown',e=>{if(e.target.id==='ask'&&e.key==='Enter'&&!e.isComposing){e.preventDefault();$('[data-action=ask]').click()}})
 document.addEventListener('change',e=>safe(async()=>{
@@ -363,9 +368,21 @@ document.addEventListener('change',e=>safe(async()=>{
  if(el.matches('.existing')){
   const row=el.closest('.receipt-line'),p=el.value===''?null:list[Number(el.value)]
   row.querySelector('.category').disabled=row.querySelector('.name').disabled=!!p
+  row.querySelector('.pick')?.toggleAttribute('hidden',!!p)
   row.querySelector('.name').value=p?p.name:suggest(row.querySelector('.raw').value)
   if(p){row.querySelector('.category').value=p.cat;if(!row.querySelector('.raw').value)row.querySelector('.raw').value=p.name;if(base(row.querySelector('.unit').value)!==p.unit)row.querySelector('.unit').value=p.unit}
   calc()
+ }
+ // A line typed by hand gets the same treatment once its description is filled, if its name is still empty.
+ if(el.matches('.receipt-line .raw')&&aiKey()&&el.value.trim()){
+  const row=el.closest('.receipt-line'),name=row.querySelector('.name'),x={raw:el.value.trim(),unit:row.querySelector('.unit').value}
+  if(row.querySelector('.existing')?.value||name.value.trim())return
+  await normalize(job,[x],'')
+  const g=guessed[norm(x.raw)]
+  if(!g||name.value.trim()||!row.isConnected)return
+  name.value=g.name
+  if(row.querySelector('.category').value==='Mercearia')row.querySelector('.category').value=g.cat
+  row.querySelector('.pick')?.remove();name.closest('label').insertAdjacentHTML('beforebegin',chips(g,'pick'))
  }
  if(el.type==='file'&&el.files[0]){
   const file=el.files[0];el.value=''
