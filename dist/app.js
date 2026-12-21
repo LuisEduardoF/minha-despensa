@@ -1,5 +1,5 @@
 import {openDB,load,commit,photo,backup,decode,validate,key,base,factor,total,units,today,dateOK,duplicate,products,forecast,pretty,short,norm,unitPrice} from './db.js'
-import {inspect,read,num,parse} from './reader.js'
+import {inspect,read,num,parse,parseXml} from './reader.js'
 const $=s=>document.querySelector(s), screenEl=$('#screen'), modal=$('#modal')
 const html=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const cash=n=>n.toLocaleString('pt-BR',{style:'currency',currency:'BRL'}), money=c=>cash(c/100)
@@ -40,7 +40,7 @@ function render(){
  let a,b
  if(!tab){
   a=hero('Compras do mês',money(month.reduce((n,r)=>n+total(r),0)),month.length===1?'1 nota neste mês':month.length+' notas neste mês')+
-  panel('<h2>Nova nota fiscal</h2>'+btn('camera',icon('photo')+'Fotografar nota','primary')+'<div class="two">'+btn('gallery',icon('gallery')+'Galeria')+btn('manual',icon('plus')+'Manual')+'</div><small>A leitura acontece no seu aparelho. Confira os itens antes de salvar.</small>')
+  panel('<h2>Nova nota fiscal</h2>'+btn('camera',icon('photo')+'Fotografar nota','primary')+'<div class="two">'+btn('gallery',icon('gallery')+'Galeria')+btn('manual',icon('plus')+'Manual')+'</div>'+btn('xml',icon('receipt')+'Importar XML da nota','soft')+'<small>A leitura acontece no seu aparelho. Confira os itens antes de salvar.</small>')
   b=panel('<div class="row"><h2>Notas salvas</h2><small>'+rs().length+' no total</small></div>'+(rs().length?'<div>'+rs().map((r,j)=>btn('receipt','<span class="mark">'+icon(r.hasPhoto?'photo':'receipt')+'</span><span class="grow"><b>'+html(r.store)+'</b><small>'+short(r.date)+' · '+r.items.length+' ite'+(r.items.length===1?'m':'ns')+'</small></span><b class="price">'+money(total(r))+'</b>','line',j)).join('')+'</div>':empty('Sua primeira compra','Fotografe uma nota ou importe um backup para começar a acompanhar preços e quantidades.')+btn('import','Importar backup','soft')))
  }else{
   const stock=tab===1
@@ -124,9 +124,9 @@ async function take(file){
   if(id!==job)return
   draft.hash=hash
   if(duplicate(rs(),draft)){draft=null;revoke();render();toast('Esta foto já está salva.');return}
-  const {canvas,key:fiscal}=await inspect(file)
+  const {canvas,key:fiscal,page}=await inspect(file)
   if(id!==job)return
-  draft.fiscal=fiscal
+  draft.fiscal=fiscal;draft.page=page
   if(duplicate(rs(),draft)){draft=null;revoke();render();toast('Esta nota fiscal já está salva.');return}
   const text=await read(canvas,p=>{if(id===job&&$('#progress'))$('#progress').value=p})
   if(id!==job)return
@@ -135,6 +135,13 @@ async function take(file){
   Object.assign(draft,parsed,{date:dateOK(parsed.date)?parsed.date:today()})
  }catch(e){if(id===job)draft.failed=true}
  if(id===job){draft.loading=false;drawDraft()}
+}
+async function takeXml(file){
+ const nota=parseXml(await file.text())
+ if(!nota.items.length)throw Error('Nenhum item encontrado no XML.')
+ if(duplicate(rs(),{fiscal:nota.fiscal})){toast('Esta nota fiscal já está salva.');return}
+ job++;begin(null)
+ Object.assign(draft,nota,{date:dateOK(nota.date)?nota.date:today()});drawDraft()
 }
 const choice=(label,cls,options,v)=>'<label>'+label+'<select class="'+cls+'">'+opts(options,v)+'</select></label>'
 function addLine(x={}){
@@ -172,7 +179,8 @@ function drawDraft(){
  const picture=d.file?'<a target="_blank" rel="noopener" href="'+link+'"><img id="draftPhoto" alt="Abrir foto da nota" src="'+link+'"></a>':''
  if(d.loading){screenEl.innerHTML=panel(header+picture+'<progress id="progress" max="1"></progress><small>Processando neste aparelho. Na primeira leitura, o celular baixa o leitor de texto em português.</small>'+btn('skip','Pular leitura e preencher à mão'));return}
  const review=d.file?'<div class="hint"><b>'+(d.items.length?'Confira os itens lidos':'Preencha os itens da nota')+'</b><small>'+(d.failed?'A leitura automática falhou. A foto continua anexada.':'O leitor pode errar ou pular linhas. Confira loja, data, quantidades e preços líquidos.')+'</small></div>':''
- screenEl.innerHTML='<div class="grid"><div class="stack">'+panel(header+picture+review+field('Supermercado','store',d.store,'list="stores" maxlength="160" placeholder="Nome da loja"')+'<datalist id="stores">'+opts([...new Set(rs().map(r=>r.store))])+'</datalist><div class="two">'+field('Data da compra','bought',d.date,'type="date" max="'+today()+'"')+field('Valor pago (R$)','expected',d.total?format(d.total):'','placeholder="0,00" inputmode="decimal"')+'</div><details><summary>Texto da nota fiscal</summary><textarea id="rawText" rows="7" placeholder="Cole o texto de uma nota digital aqui">'+html(d.text)+'</textarea>'+btn('reparse','Ler texto novamente','plain')+'</details>')+'</div>'+
+ const sefaz=d.page?'<small><a href="'+html(d.page)+'" target="_blank" rel="noopener">Abrir nota na SEFAZ</a> para conferir os valores ou baixar o XML.</small>':''
+ screenEl.innerHTML='<div class="grid"><div class="stack">'+panel(header+picture+review+sefaz+field('Supermercado','store',d.store,'list="stores" maxlength="160" placeholder="Nome da loja"')+'<datalist id="stores">'+opts([...new Set(rs().map(r=>r.store))])+'</datalist><div class="two">'+field('Data da compra','bought',d.date,'type="date" max="'+today()+'"')+field('Valor pago (R$)','expected',d.total?format(d.total):'','placeholder="0,00" inputmode="decimal"')+'</div><details><summary>Texto da nota fiscal</summary><textarea id="rawText" rows="7" placeholder="Cole o texto de uma nota digital aqui">'+html(d.text)+'</textarea>'+btn('reparse','Ler texto novamente','plain')+'</details>')+'</div>'+
  panel('<h2>Itens da compra</h2><small>Use o total de cada linha após os descontos. Para pacotes de tamanhos diferentes, use o peso total em g ou kg.</small><datalist id="suggest">'+opts([...new Set([...categories,...list.map(p=>p.cat)])])+'</datalist><div id="lines" class="stack"></div>'+btn('add',icon('plus')+'Adicionar produto','soft')+'<div class="row"><b>Soma dos itens</b><b id="sum"></b></div><small id="balance"></small><div role="alert" hidden id="draftError" class="bad"></div>'+btn('save','Salvar nota e atualizar estoque','primary'))+'</div>'
  if(d.items.length)d.items.forEach(addLine);else addLine()
 }
@@ -208,7 +216,7 @@ async function act(b){
  if(b.hasAttribute('data-tab')){navigate(+b.dataset.tab);return}
  switch(action){
  case 'notes':navigate(0);break
- case 'camera':case 'gallery':$('#'+action).click();break
+ case 'camera':case 'gallery':case 'xml':$('#'+action).click();break
  case 'manual':begin(null);break
  case 'skip':job++;draft.loading=false;drawDraft();break
  case 'cancel':navigate(0);break
@@ -277,6 +285,7 @@ document.addEventListener('change',e=>safe(async()=>{
  if(el.type==='file'&&el.files[0]){
   const file=el.files[0];el.value=''
   if(el.id==='restore')await restore(file)
+  else if(el.id==='xml')await takeXml(file)
   else if(!/^image\/(jpeg|png|webp|heic|heif|gif|avif|jpg)$/.test(file.type))toast('Escolha uma imagem JPG, PNG, WebP ou HEIC.')
   else await take(file)
  }
