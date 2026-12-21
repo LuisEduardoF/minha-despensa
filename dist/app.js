@@ -1,6 +1,7 @@
 import {openDB,load,commit,photo,backup,decode,validate,key,base,factor,total,units,today,dateOK,duplicate,products,forecast,pretty,short,norm,unitPrice} from './db.js'
 import {inspect,read,num,parse,parseXml} from './reader.js'
 import {tidy} from './names.js'
+import {DEFAULT_MODEL,ask,guess,chatPrompt} from './ai.js'
 const $=s=>document.querySelector(s), screenEl=$('#screen'), modal=$('#modal')
 const html=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const cash=n=>n.toLocaleString('pt-BR',{style:'currency',currency:'BRL'}), money=c=>cash(c/100)
@@ -24,7 +25,10 @@ async function laptop(path,init={}){
  if(!r.ok)throw Error((await r.json().catch(()=>({}))).error||'Notebook respondeu '+r.status)
  return r.json()
 }
-const suggest=raw=>(learned[norm(raw||'')]||tidy(raw)).slice(0,160)
+// Optional assistant (see ai.js): the OpenRouter key never leaves this device except to OpenRouter.
+const aiKey=()=>localStorage.getItem('ai_key')||'', aiModel=()=>localStorage.getItem('ai_model')||DEFAULT_MODEL
+let guessed={},chat=[] // guessed: norm(raw) -> {name,cat}, or null while asked/unanswered
+const suggest=raw=>(learned[norm(raw||'')]||guessed[norm(raw||'')]?.name||tidy(raw)).slice(0,160)
 const sendReceipt=r=>laptop('/receipts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(r)})
 function warn(msg){
  const el=modal.open?modal.querySelector('.error'):(draft?$('#draftError'):null)
@@ -39,13 +43,14 @@ function dialog(title,content){
 }
 modal.onclose=()=>{if(!draft)revoke()}
 $('#data').innerHTML=icon('safe')+'Meus dados'
-$('#data').onclick=()=>dialog('Meus dados','<div class="hint"><b>Banco pessoal neste navegador</b><small>'+rs().length+' nota(s) · '+list.length+' produto(s) · '+rs().filter(r=>r.hasPhoto).length+' foto(s)</small></div><p>Os dados ficam neste dispositivo. Não há sincronização automática. Limpar os dados do site ou usar uma janela privada pode apagar suas compras.</p>'+btn('export','Baixar backup completo','primary')+btn('import','Importar notas ou backup')+'<details'+(server()?' open':'')+'><summary>Notebook (Tailscale)</summary>'+field('Endereço do servidor','server',server(),'type="url" placeholder="https://notebook.seu-tailnet.ts.net" inputmode="url"')+'<small>Com o notebook ligado, as fotos são lidas nele e as notas salvas são enviadas ao banco dele. Sem ele, tudo continua neste aparelho.</small>'+btn('server','Salvar e testar')+btn('push','Enviar todas as notas ao notebook')+'</details>'+'<small>O arquivo inclui as fotos e os dados das compras, sem senha. Guarde-o em local seguro. A importação adiciona notas novas e mantém as já cadastradas.</small><details><summary>Como usar no celular</summary><p>Abra o site no navegador do celular com sua conta. No Safari, use Compartilhar e Adicionar à Tela de Início. No Chrome, procure Instalar aplicativo ou Adicionar à tela inicial. Abra pelo ícone antes de importar os dados.</p></details>')
+$('#data').onclick=()=>dialog('Meus dados','<div class="hint"><b>Banco pessoal neste navegador</b><small>'+rs().length+' nota(s) · '+list.length+' produto(s) · '+rs().filter(r=>r.hasPhoto).length+' foto(s)</small></div><p>Os dados ficam neste dispositivo. Não há sincronização automática. Limpar os dados do site ou usar uma janela privada pode apagar suas compras.</p>'+btn('export','Baixar backup completo','primary')+btn('import','Importar notas ou backup')+'<details'+(server()?' open':'')+'><summary>Notebook (Tailscale)</summary>'+field('Endereço do servidor','server',server(),'type="url" placeholder="https://notebook.seu-tailnet.ts.net" inputmode="url"')+'<small>Com o notebook ligado, as fotos são lidas nele e as notas salvas são enviadas ao banco dele. Sem ele, tudo continua neste aparelho.</small>'+btn('server','Salvar e testar')+btn('push','Enviar todas as notas ao notebook')+'</details>'+'<details'+(aiKey()?' open':'')+'><summary>Assistente (OpenRouter)</summary>'+field('Chave da API','aikey',aiKey(),'type="password" autocomplete="off" placeholder="sk-or-…"')+field('Modelo','aimodel',aiModel(),'placeholder="'+DEFAULT_MODEL+'" autocapitalize="off" spellcheck="false"')+'<small>Sugere nomes e categorias nas notas novas e responde perguntas sobre receitas, estoque, preços e gastos. A chave fica só neste aparelho e não entra no backup. Defina um limite de gastos para ela no OpenRouter.</small>'+btn('ai','Salvar e testar')+'</details>'+'<small>O arquivo inclui as fotos e os dados das compras, sem senha. Guarde-o em local seguro. A importação adiciona notas novas e mantém as já cadastradas.</small><details><summary>Como usar no celular</summary><p>Abra o site no navegador do celular com sua conta. No Safari, use Compartilhar e Adicionar à Tela de Início. No Chrome, procure Instalar aplicativo ou Adicionar à tela inicial. Abra pelo ícone antes de importar os dados.</p></details>')
 function hero(t,big,sub){return '<div class="hero h'+tab+'"><div><span>'+html(t)+'</span><strong>'+html(big)+'</strong><small>'+html(sub)+'</small></div><img alt="" src="art'+tab+'.svg"></div>'}
 const panel=x=>'<section class="panel stack">'+x+'</section>'
 const empty=(title,help)=>'<div class="empty"><div class="mark">'+icon('receipt')+'</div><h3>'+title+'</h3><p class="muted">'+help+'</p></div>'
 function render(){
  list=products(rs())
  document.querySelectorAll('nav button').forEach((b,n)=>b.setAttribute('aria-current',n===tab?'page':'false'))
+ $('#assist').hidden=!aiKey()||!!draft // would cover the Save button on a draft
  if(draft){drawDraft();return}
  const month=rs().filter(r=>r.date.slice(0,7)===today().slice(0,7))
  let a,b
@@ -171,7 +176,7 @@ function addLine(x={}){
  (list.length?'<label>Vincular ao histórico<select class="existing"><option value="">Usar o nome da nota</option>'+list.map((p,j)=>'<option value="'+j+'" '+(p===prev?'selected':'')+'>'+html(p.name)+' · '+p.unit+'</option>').join('')+'</select></label>':'')+
  '<div class="three"><label>Quantidade<input class="qty" inputmode="decimal" value="'+pretty(x.qty||1)+'"></label>'+choice('Unidade','unit',units,x.unit||'un')+
  '<label>Total (R$)<input class="cost" placeholder="0,00" inputmode="decimal" value="'+(x.cost!=null?format(x.cost):'')+'"></label></div>'+
- '<div class="two"><label>Categoria<input class="category" list="suggest" value="'+html(prev?.cat||'Mercearia')+'" maxlength="64"></label>'+choice('Promoção','sale',['Não sei','Sim','Não'],x.sale||'Não sei')+'</div><small class="unitprice"></small>'
+ '<div class="two"><label>Categoria<input class="category" list="suggest" value="'+html(prev?.cat||guessed[norm(x.raw||'')]?.cat||'Mercearia')+'" maxlength="64"></label>'+choice('Promoção','sale',['Não sei','Sim','Não'],x.sale||'Não sei')+'</div><small class="unitprice"></small>'
  row.dataset.rate=x.rate||''
  $('#lines').append(row)
  row.querySelector('.category').disabled=row.querySelector('.name').disabled=!!prev
@@ -199,8 +204,33 @@ function drawDraft(){
  const review=d.file?'<div class="hint"><b>'+(d.items.length?'Confira os itens lidos':'Preencha os itens da nota')+'</b><small>'+(d.failed?'A leitura automática falhou. A foto continua anexada.':'O leitor pode errar ou pular linhas. Confira loja, data, quantidades e preços líquidos.')+'</small></div>':''
  const sefaz=d.page?'<small><a href="'+html(d.page)+'" target="_blank" rel="noopener">Abrir nota na SEFAZ</a> para conferir os valores ou baixar o XML.</small>':''
  screenEl.innerHTML='<div class="grid"><div class="stack">'+panel(header+picture+review+sefaz+field('Supermercado','store',d.store,'list="stores" maxlength="160" placeholder="Nome da loja"')+'<datalist id="stores">'+opts([...new Set(rs().map(r=>r.store))])+'</datalist><div class="two">'+field('Data da compra','bought',d.date,'type="date" max="'+today()+'"')+field('Valor pago (R$)','expected',d.total?format(d.total):'','placeholder="0,00" inputmode="decimal"')+'</div><details><summary>Texto da nota fiscal</summary><textarea id="rawText" rows="7" placeholder="Cole o texto de uma nota digital aqui">'+html(d.text)+'</textarea>'+btn('reparse','Ler texto novamente','plain')+'</details>')+'</div>'+
- panel('<h2>Itens da compra</h2><small>Use o total de cada linha após os descontos. Para pacotes de tamanhos diferentes, use o peso total em g ou kg.</small><datalist id="suggest">'+opts([...new Set([...categories,...list.map(p=>p.cat)])])+'</datalist><div id="lines" class="stack"></div>'+btn('add',icon('plus')+'Adicionar produto','soft')+'<div class="row"><b>Soma dos itens</b><b id="sum"></b></div><small id="balance"></small><div role="alert" hidden id="draftError" class="bad"></div>'+btn('save','Salvar nota e atualizar estoque','primary'))+'</div>'
+ panel('<h2>Itens da compra</h2><small>Use o total de cada linha após os descontos. Para pacotes de tamanhos diferentes, use o peso total em g ou kg.</small><small id="aiStatus" role="status" hidden></small><datalist id="suggest">'+opts([...new Set([...categories,...list.map(p=>p.cat)])])+'</datalist><div id="lines" class="stack"></div>'+btn('add',icon('plus')+'Adicionar produto','soft')+'<div class="row"><b>Soma dos itens</b><b id="sum"></b></div><small id="balance"></small><div role="alert" hidden id="draftError" class="bad"></div>'+btn('save','Salvar nota e atualizar estoque','primary'))+'</div>'
  if(d.items.length)d.items.forEach(addLine);else addLine()
+ fill()
+}
+// One assistant request per batch of new receipt texts; answers only land in fields the user has not touched.
+async function fill(){
+ const d=draft,raw=row=>row.querySelector('.raw').value.trim()
+ const lines=draftRows().filter(row=>!row.querySelector('.existing')?.value&&raw(row)&&!(norm(raw(row)) in guessed)).map(row=>({raw:raw(row),unit:row.querySelector('.unit').value}))
+ if(!aiKey()||!lines.length)return
+ const status=$('#aiStatus')
+ lines.forEach(l=>guessed[norm(l.raw)]=null)
+ status.hidden=false;status.textContent='Sugerindo nomes e categorias…'
+ try{Object.assign(guessed,await guess(aiKey(),aiModel(),lines,categories,list.map(p=>p.name)))}
+ catch(e){
+  lines.forEach(l=>{if(guessed[norm(l.raw)]===null)delete guessed[norm(l.raw)]})
+  status.textContent='Sem sugestões do assistente: '+e.message
+  return
+ }
+ if(draft!==d)return
+ for(const row of draftRows()){
+  const g=guessed[norm(raw(row))],name=row.querySelector('.name'),cat=row.querySelector('.category')
+  if(!g||row.querySelector('.existing')?.value)continue
+  if(!name.dataset.touched&&!learned[norm(raw(row))])name.value=g.name
+  // saveDraft keeps a saved product's category, so show that one when the name matches it
+  if(!cat.dataset.touched)cat.value=list.find(p=>key(p)===key({name:name.value,unit:row.querySelector('.unit').value}))?.cat||g.cat
+ }
+ status.hidden=true
 }
 async function saveDraft(){
  const r={id:crypto.randomUUID(),date:$('#bought').value,store:$('#store').value.trim(),hash:draft.hash,fiscal:draft.fiscal,items:[],hasPhoto:!!draft.file}
@@ -251,7 +281,7 @@ async function act(b){
   if(p.store)$('#store').value=p.store
   if(dateOK(p.date))$('#bought').value=p.date
   if(p.total)$('#expected').value=format(p.total)
-  calc();break}
+  calc();fill();break}
  case 'stock':selected=n;piece=Math.max(0,list[n].lines.findIndex(l=>l.i.left>0));stock();break
  case 'prices':selected=n;prices();break
  case 'edit':edit();break
@@ -282,6 +312,28 @@ async function act(b){
   for(const r of rs())await sendReceipt(r)
   toast(rs().length+' nota(s) enviadas ao notebook');break}
  case 'import':if(draft){warn('Conclua ou cancele a nota antes de importar.');return}$('#restore').click();break
+ case 'ai':{
+  const k=$('#aikey').value.trim(),m=$('#aimodel').value.trim()
+  if(k&&!/^[\x21-\x7e]{10,300}$/.test(k))throw Error('Cole a chave do OpenRouter (começa com sk-or-).')
+  if(m&&!/^[\w.:/~-]{3,120}$/.test(m))throw Error('Use o identificador do modelo no OpenRouter. Ex. '+DEFAULT_MODEL)
+  k?localStorage.setItem('ai_key',k):localStorage.removeItem('ai_key')
+  m&&m!==DEFAULT_MODEL?localStorage.setItem('ai_model',m):localStorage.removeItem('ai_model')
+  $('#assist').hidden=!k||!!draft
+  if(k){await ask(k,aiModel(),[{role:'user',content:'Responda apenas: ok'}]);toast('Assistente conectado')}else toast('Assistente desligado')
+  break}
+ case 'chat':
+  chat=[]
+  dialog('Assistente','<div id="talk" class="stack" aria-live="polite"><p class="msg">Pergunte sobre receitas, estoque, preços ou gastos.</p></div><div class="row"><input id="ask" aria-label="Sua pergunta" placeholder="Ex. o que dá pra cozinhar hoje?" maxlength="1000" enterkeyhint="send">'+btn('ask','Enviar','primary')+'</div>')
+  $('#ask').focus();break
+ case 'ask':{
+  const q=$('#ask').value.trim()
+  if(!q)return
+  const say=(text,cls)=>{const p=document.createElement('p');p.className='msg '+cls;p.textContent=text;$('#talk').append(p);p.scrollIntoView({block:'nearest'});return p}
+  say(q,'me');$('#ask').value='';chat.push({role:'user',content:q})
+  const wait=say('Pensando…','bot')
+  try{const a=await ask(aiKey(),aiModel(),[{role:'system',content:chatPrompt(rs(),list)},...chat]);chat.push({role:'assistant',content:a});wait.textContent=a}
+  catch(e){chat.pop();wait.remove();throw e}
+  break}
  }
 }
 document.addEventListener('click',e=>{
@@ -302,7 +354,9 @@ document.addEventListener('input',e=>{
   $('#date').parentElement.firstChild.textContent=num($('#left').value)?'Data da atualização':'Acabou em'
  }
  if(el.id==='expected'||el.closest('.receipt-line'))calc()
+ if(el.matches('.receipt-line .name, .receipt-line .category'))el.dataset.touched='1'
 })
+document.addEventListener('keydown',e=>{if(e.target.id==='ask'&&e.key==='Enter'&&!e.isComposing){e.preventDefault();$('[data-action=ask]').click()}})
 document.addEventListener('change',e=>safe(async()=>{
  const el=e.target
  if(el.id==='piece'){piece=Number(el.value);stock()}
