@@ -2,3 +2,5 @@
 agy-*.json
 agy-*.err
 node_modules/
+server/data/
+__pycache__/
