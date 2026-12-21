@@ -16,6 +16,16 @@ let book,list=[],tab=0,selected=0,piece=0,query='',link='',draft=null,job=0,time
 const rs=()=>book.receipts
 const labels=['Notas','Estoque','Preços']
 function toast(msg){const t=$('#toast');t.textContent=msg;t.hidden=false;clearTimeout(timer);timer=setTimeout(()=>t.hidden=true,4200)}
+// Optional laptop server (see server/): reads photos and keeps receipts; the app works the same without it.
+const server=()=>localStorage.getItem('server')||''
+let learned={}
+async function laptop(path,init={}){
+ const r=await fetch(server()+path,{...init,signal:AbortSignal.timeout(init.body instanceof Blob?120000:8000)}).catch(()=>{throw Error('Não consegui falar com o notebook. Ele está ligado, com o servidor aberto e no Tailscale?')})
+ if(!r.ok)throw Error((await r.json().catch(()=>({}))).error||'Notebook respondeu '+r.status)
+ return r.json()
+}
+const suggest=raw=>(learned[norm(raw||'')]||tidy(raw)).slice(0,160)
+const sendReceipt=r=>laptop('/receipts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(r)})
 function warn(msg){
  const el=modal.open?modal.querySelector('.error'):(draft?$('#draftError'):null)
  if(el){el.textContent=msg;el.hidden=false;el.scrollIntoView({block:'nearest'})}else toast(msg)
@@ -29,7 +39,7 @@ function dialog(title,content){
 }
 modal.onclose=()=>{if(!draft)revoke()}
 $('#data').innerHTML=icon('safe')+'Meus dados'
-$('#data').onclick=()=>dialog('Meus dados','<div class="hint"><b>Banco pessoal neste navegador</b><small>'+rs().length+' nota(s) · '+list.length+' produto(s) · '+rs().filter(r=>r.hasPhoto).length+' foto(s)</small></div><p>Os dados ficam neste dispositivo. Não há sincronização automática. Limpar os dados do site ou usar uma janela privada pode apagar suas compras.</p>'+btn('export','Baixar backup completo','primary')+btn('import','Importar notas ou backup')+'<small>O arquivo inclui as fotos e os dados das compras, sem senha. Guarde-o em local seguro. A importação adiciona notas novas e mantém as já cadastradas.</small><details><summary>Como usar no celular</summary><p>Abra o site no navegador do celular com sua conta. No Safari, use Compartilhar e Adicionar à Tela de Início. No Chrome, procure Instalar aplicativo ou Adicionar à tela inicial. Abra pelo ícone antes de importar os dados.</p></details>')
+$('#data').onclick=()=>dialog('Meus dados','<div class="hint"><b>Banco pessoal neste navegador</b><small>'+rs().length+' nota(s) · '+list.length+' produto(s) · '+rs().filter(r=>r.hasPhoto).length+' foto(s)</small></div><p>Os dados ficam neste dispositivo. Não há sincronização automática. Limpar os dados do site ou usar uma janela privada pode apagar suas compras.</p>'+btn('export','Baixar backup completo','primary')+btn('import','Importar notas ou backup')+'<details'+(server()?' open':'')+'><summary>Notebook (Tailscale)</summary>'+field('Endereço do servidor','server',server(),'type="url" placeholder="https://notebook.seu-tailnet.ts.net" inputmode="url"')+'<small>Com o notebook ligado, as fotos são lidas nele e as notas salvas são enviadas ao banco dele. Sem ele, tudo continua neste aparelho.</small>'+btn('server','Salvar e testar')+btn('push','Enviar todas as notas ao notebook')+'</details>'+'<small>O arquivo inclui as fotos e os dados das compras, sem senha. Guarde-o em local seguro. A importação adiciona notas novas e mantém as já cadastradas.</small><details><summary>Como usar no celular</summary><p>Abra o site no navegador do celular com sua conta. No Safari, use Compartilhar e Adicionar à Tela de Início. No Chrome, procure Instalar aplicativo ou Adicionar à tela inicial. Abra pelo ícone antes de importar os dados.</p></details>')
 function hero(t,big,sub){return '<div class="hero h'+tab+'"><div><span>'+html(t)+'</span><strong>'+html(big)+'</strong><small>'+html(sub)+'</small></div><img alt="" src="art'+tab+'.svg"></div>'}
 const panel=x=>'<section class="panel stack">'+x+'</section>'
 const empty=(title,help)=>'<div class="empty"><div class="mark">'+icon('receipt')+'</div><h3>'+title+'</h3><p class="muted">'+help+'</p></div>'
@@ -114,6 +124,7 @@ async function receipt(n){
 }
 function begin(file){
  draft={file,date:today(),store:'',total:0,text:'',items:[],fiscal:'',hash:'',loading:!!file}
+ if(server())laptop('/names').then(n=>{learned=n}).catch(()=>{})
  revoke()
  if(file)link=URL.createObjectURL(file)
  render();window.scrollTo(0,0)
@@ -129,7 +140,10 @@ async function take(file){
   if(id!==job)return
   draft.fiscal=fiscal;draft.page=page
   if(duplicate(rs(),draft)){draft=null;revoke();render();toast('Esta nota fiscal já está salva.');return}
-  const text=await read(canvas,p=>{if(id===job&&$('#progress'))$('#progress').value=p})
+  let text=null
+  if(server())text=await laptop('/ocr',{method:'POST',headers:{'Content-Type':file.type},body:file}).then(x=>x.text).catch(()=>null) // laptop off or HEIC: read on the phone
+  if(id!==job)return
+  text??=await read(canvas,p=>{if(id===job&&$('#progress'))$('#progress').value=p})
   if(id!==job)return
   draft.text=text
   const parsed=parse(text)
@@ -146,7 +160,7 @@ async function takeXml(file){
 }
 const choice=(label,cls,options,v)=>'<label>'+label+'<select class="'+cls+'">'+opts(options,v)+'</select></label>'
 function addLine(x={}){
- const nice=tidy(x.raw).slice(0,160)
+ const nice=suggest(x.raw)
  // A product already saved under this note text wins (learned name); else match the tidied name, so other abbreviations of it link too.
  const prev=list.find(p=>p.unit===base(x.unit||'un')&&p.lines.some(l=>norm(l.i.raw)===norm(x.raw||'')||norm(l.i.name)===norm(x.raw||'')||(nice&&norm(l.i.name)===norm(nice))))
  const row=document.createElement('div')
@@ -196,7 +210,7 @@ async function saveDraft(){
   const qty=num(val('qty')),unit=val('unit'),cost=cents(val('cost')),raw=val('raw')||prev?.name
   if(!raw||!val('cost')||!(qty>0)||!Number.isFinite(cost)||cost<0)throw Error('Confira nome, quantidade e total do item '+(n+1)+'.')
   if(prev&&base(unit)!==prev.unit)throw Error('Item '+(n+1)+': use uma unidade compatível com '+prev.unit+' ou desvincule o histórico.')
-  const name=prev?.name||val('name')||tidy(raw).slice(0,160)||raw
+  const name=prev?.name||val('name')||suggest(raw)||raw
   const same=prev||list.find(p=>key(p)===key({name,unit}))||r.items.find(i=>key(i)===key({name,unit}))
   const rate=Number(row.dataset.rate)
   r.items.push({raw,name:same?.name||name,cat:same?.cat||val('category'),qty,unit,cost,rate:rate>0&&Math.abs(rate*qty*100-cost)<=0.501?rate:cost/qty/100,sale:val('sale'),left:1,waste:0,updated:''})
@@ -208,6 +222,7 @@ async function saveDraft(){
  const next=copy();next.receipts.unshift(r)
  await write(next,draft.file?[[r.id,draft.file]]:[])
  draft=null;navigate(0);toast('Nota salva no dispositivo')
+ if(server())sendReceipt(r).catch(()=>toast('Nota salva aqui, mas o notebook não respondeu. Use “Enviar todas as notas ao notebook” depois.'))
 }
 async function restore(file){
  const {batch,files}=await decode(file,book)
@@ -256,6 +271,16 @@ async function act(b){
  case 'close':modal.close();break
  case 'export':{
   const a=document.createElement('a');a.href=URL.createObjectURL(await backup(book));a.download='minha-despensa-'+today()+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);break}
+ case 'server':{
+  const v=$('#server').value.trim().replace(/\/+$/,'')
+  if(v&&!/^https:\/\/[^/\s]+$/.test(v)&&!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(v))throw Error('Use o endereço https do notebook, sem caminho. Ex. https://notebook.seu-tailnet.ts.net')
+  v?localStorage.setItem('server',v):localStorage.removeItem('server')
+  if(v){await laptop('/health');toast('Notebook conectado')}else toast('Servidor removido')
+  break}
+ case 'push':{
+  if(!server())throw Error('Salve o endereço do notebook primeiro.')
+  for(const r of rs())await sendReceipt(r)
+  toast(rs().length+' nota(s) enviadas ao notebook');break}
  case 'import':if(draft){warn('Conclua ou cancele a nota antes de importar.');return}$('#restore').click();break
  }
 }
@@ -284,7 +309,7 @@ document.addEventListener('change',e=>safe(async()=>{
  if(el.matches('.existing')){
   const row=el.closest('.receipt-line'),p=el.value===''?null:list[Number(el.value)]
   row.querySelector('.category').disabled=row.querySelector('.name').disabled=!!p
-  row.querySelector('.name').value=p?p.name:tidy(row.querySelector('.raw').value).slice(0,160)
+  row.querySelector('.name').value=p?p.name:suggest(row.querySelector('.raw').value)
   if(p){row.querySelector('.category').value=p.cat;if(!row.querySelector('.raw').value)row.querySelector('.raw').value=p.name;if(base(row.querySelector('.unit').value)!==p.unit)row.querySelector('.unit').value=p.unit}
   calc()
  }
