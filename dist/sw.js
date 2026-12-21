@@ -1,5 +1,5 @@
 // shortcut: cache-first never refetches; bump CACHE_NAME on every deploy or phones keep the old app.
-const CACHE_NAME = 'despensa-v5';
+const CACHE_NAME = 'despensa-v6';
 
 const PRECACHE_URLS = [
   './',
@@ -8,6 +8,7 @@ const PRECACHE_URLS = [
   './db.js',
   './reader.js',
   './names.js',
+  './ai.js',
   './style.css',
   './app.webmanifest',
   './icon192.png',

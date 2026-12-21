@@ -3,7 +3,7 @@
 Static PWA in `dist/` (no build step; files are served as-is from GitHub Pages) plus an optional laptop server in `server/`.
 
 ## Tests
-- `node --test test/names.test.mjs test/reader.test.mjs` (list the files: the bare `test/` form fails on Node 24)
+- `node --test test/names.test.mjs test/reader.test.mjs test/ai.test.mjs` (list the files: the bare `test/` form fails on Node 24)
 - `uv run --with opencv-python-headless --with numpy python -m unittest discover -s server -p 'test_*.py'` (plain `python3` works too; it skips the OpenCV test)
 
 ## Laptop server
@@ -14,6 +14,11 @@ Static PWA in `dist/` (no build step; files are served as-is from GitHub Pages) 
 - `uv run server/server.py`: listens on 127.0.0.1:8787, data in `server/data/` (photos + `despensa.db`).
 - Expose it to the phone with Tailscale (`tailscale serve --bg 8787`) and paste the https address in the app under Meus dados → Notebook.
 - Allowed web origins: `DESPENSA_ORIGINS` (comma-separated, default `https://luiseduardof.github.io`).
+
+## Assistant (OpenRouter)
+- `dist/ai.js`: optional; the user pastes an OpenRouter key under Meus dados → Assistente (stored in `localStorage.ai_key`, not in backups, sent only to OpenRouter). Default model `google/gemini-3.1-flash-lite`, editable there.
+- On a new receipt it guesses name + category for lines not linked to history (one request, answers checked by `clean()`), and the 💬 bubble answers questions using stock + purchase history.
+- The key is protected only by its OpenRouter spending limit (every github.io page of the account shares the origin).
 
 ## Normalizing product names (laptop database)
 Receipts the phone sends to the laptop are stored in `server/data/despensa.db` with the full receipt text
