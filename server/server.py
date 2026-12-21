@@ -62,8 +62,15 @@ def clean(data):
     return png.tobytes()
 
 
+def model():
+    """tessdata_best por+eng in DATA/tessdata reads receipt abbreviations better (measured on 2 receipts: ~+10pt words); else the apt model."""
+    best = store.DATA / 'tessdata'
+    langs = [l for l in ('por', 'eng') if (best / f'{l}.traineddata').exists()]
+    return ['--tessdata-dir', str(best), '-l', '+'.join(langs)] if 'por' in langs else ['-l', 'por']
+
+
 def ocr(png):
-    out = subprocess.run(['tesseract', 'stdin', 'stdout', '-l', 'por', '--psm', '6', '-c', 'preserve_interword_spaces=1'],
+    out = subprocess.run(['tesseract', 'stdin', 'stdout', *model(), '--psm', '6', '-c', 'preserve_interword_spaces=1'],
                          input=png, capture_output=True, timeout=90)
     if out.returncode:
         raise RuntimeError(out.stderr.decode(errors='replace')[-300:])

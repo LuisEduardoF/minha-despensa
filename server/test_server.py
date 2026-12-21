@@ -76,6 +76,16 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(call('POST', '/ocr', b'GIF89a', kind='image/gif')[0], 415)
         self.assertEqual(call('GET', '/health', origin=None)[0], 200)
 
+    def test_model_falls_back_to_system_por(self):
+        self.assertEqual(server.model(), ['-l', 'por'])
+        (store.DATA / 'tessdata').mkdir(parents=True, exist_ok=True)
+        for l in ('por', 'eng'):
+            (store.DATA / 'tessdata' / f'{l}.traineddata').write_bytes(b'x')
+        try:
+            self.assertEqual(server.model()[-2:], ['-l', 'por+eng'])
+        finally:
+            shutil.rmtree(store.DATA / 'tessdata')
+
     def test_clean_makes_binary_image(self):
         try:
             import cv2

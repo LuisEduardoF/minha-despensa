@@ -50,3 +50,12 @@ test('XML parser reads exact items, discount, total and key', () => {
 })
 
 test('XML parser rejects other files', () => assert.throws(() => parseXml('<html></html>')))
+
+test('OCR parser finds the total behind leading OCR junk', () => {
+  const p = parse(`7894900701517 REFR C COLA Z/AC 2L 1 FR x 10,28 10,28
+\\ 1 uD. TOTAL DE ITENS                                   1
+el        VALOR TOTAL R$                                   10,28
+7   VALOR A PAGAR R$                                   10,28`)
+  assert.equal(p.items.length, 1)
+  assert.equal(p.total, 1028)
+})

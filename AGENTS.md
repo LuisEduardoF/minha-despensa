@@ -8,6 +8,9 @@ Static PWA in `dist/` (no build step; files are served as-is from GitHub Pages) 
 
 ## Laptop server
 - Needs `sudo apt install tesseract-ocr tesseract-ocr-por` once; Python deps come from `uv`.
+- Better OCR: put tessdata_best models in `$DESPENSA_DATA/tessdata/` (used automatically as `por+eng`):
+  `mkdir -p ~/despensa-data/tessdata && cd $_ && for l in por eng; do curl -sLO https://github.com/tesseract-ocr/tessdata_best/raw/main/$l.traineddata; done`
+- Tuning: `~/despensa-data/tuning/tune.py` scores preprocessing/model variants against hand transcriptions of real receipts (kept out of git).
 - `uv run server/server.py`: listens on 127.0.0.1:8787, data in `server/data/` (photos + `despensa.db`).
 - Expose it to the phone with Tailscale (`tailscale serve --bg 8787`) and paste the https address in the app under Meus dados → Notebook.
 - Allowed web origins: `DESPENSA_ORIGINS` (comma-separated, default `https://luiseduardof.github.io`).

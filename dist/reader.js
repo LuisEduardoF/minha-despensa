@@ -76,7 +76,7 @@ export function parse(text){
  for(let j=0;j<lines.length;j++){
   let line=lines[j].replace(/(\d)[.,]\s+(\d)/g,'$1,$2')
   if(/(descr|qtd|qtde|c[oó]d\b|unid)/i.test(line)&&!/total de itens/i.test(line)&&!/[0-9][,.]\d{2}\s*$/.test(line))continue
-  if(/^(?:valor\s*(?:total|a pagar)|total\s*(?:da nota|r\$)|(?:qtd\.?\s*)?total de itens|forma de pag)/i.test(line)){
+  if(/(?:^|\s)(?:valor\s*(?:total|a pagar)|total\s*(?:da nota|r\$)|(?:qtd\.?\s*)?total de itens|forma de pag)/i.test(line)){ // OCR often puts junk before these
    end=true
    const value=line.match(/(\d[\d.]*[,.]\d{2})\s*$/)
    if(value&&!/itens/i.test(line))out.total=Math.round(num(value[1])*100)
