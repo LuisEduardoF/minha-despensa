@@ -1,5 +1,6 @@
 import {openDB,load,commit,photo,backup,decode,validate,key,base,factor,total,units,today,dateOK,duplicate,products,forecast,pretty,short,norm,unitPrice} from './db.js'
 import {inspect,read,num,parse,parseXml} from './reader.js'
+import {tidy} from './names.js'
 const $=s=>document.querySelector(s), screenEl=$('#screen'), modal=$('#modal')
 const html=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const cash=n=>n.toLocaleString('pt-BR',{style:'currency',currency:'BRL'}), money=c=>cash(c/100)
@@ -145,18 +146,21 @@ async function takeXml(file){
 }
 const choice=(label,cls,options,v)=>'<label>'+label+'<select class="'+cls+'">'+opts(options,v)+'</select></label>'
 function addLine(x={}){
- const prev=list.find(p=>p.unit===base(x.unit||'un')&&p.lines.some(l=>norm(l.i.raw)===norm(x.raw||'')||norm(l.i.name)===norm(x.raw||'')))
+ const nice=tidy(x.raw).slice(0,160)
+ // A product already saved under this note text wins (learned name); else match the tidied name, so other abbreviations of it link too.
+ const prev=list.find(p=>p.unit===base(x.unit||'un')&&p.lines.some(l=>norm(l.i.raw)===norm(x.raw||'')||norm(l.i.name)===norm(x.raw||'')||(nice&&norm(l.i.name)===norm(nice))))
  const row=document.createElement('div')
  row.className='receipt-line stack'
  row.innerHTML='<div class="row"><h3>Produto</h3>'+btn('remove','Remover','plain bad')+'</div>'+
  '<label>Descrição na nota<input class="raw" maxlength="160" value="'+html(x.raw||'')+'" placeholder="Ex. Café 500 g"></label>'+
+ '<label>Nome do produto<input class="name" maxlength="160" value="'+html(prev?.name||nice)+'" placeholder="Gerado a partir da descrição"></label>'+
  (list.length?'<label>Vincular ao histórico<select class="existing"><option value="">Usar o nome da nota</option>'+list.map((p,j)=>'<option value="'+j+'" '+(p===prev?'selected':'')+'>'+html(p.name)+' · '+p.unit+'</option>').join('')+'</select></label>':'')+
  '<div class="three"><label>Quantidade<input class="qty" inputmode="decimal" value="'+pretty(x.qty||1)+'"></label>'+choice('Unidade','unit',units,x.unit||'un')+
  '<label>Total (R$)<input class="cost" placeholder="0,00" inputmode="decimal" value="'+(x.cost!=null?format(x.cost):'')+'"></label></div>'+
  '<div class="two"><label>Categoria<input class="category" list="suggest" value="'+html(prev?.cat||'Mercearia')+'" maxlength="64"></label>'+choice('Promoção','sale',['Não sei','Sim','Não'],x.sale||'Não sei')+'</div><small class="unitprice"></small>'
  row.dataset.rate=x.rate||''
  $('#lines').append(row)
- row.querySelector('.category').disabled=!!prev
+ row.querySelector('.category').disabled=row.querySelector('.name').disabled=!!prev
  calc()
  return row
 }
@@ -192,9 +196,10 @@ async function saveDraft(){
   const qty=num(val('qty')),unit=val('unit'),cost=cents(val('cost')),raw=val('raw')||prev?.name
   if(!raw||!val('cost')||!(qty>0)||!Number.isFinite(cost)||cost<0)throw Error('Confira nome, quantidade e total do item '+(n+1)+'.')
   if(prev&&base(unit)!==prev.unit)throw Error('Item '+(n+1)+': use uma unidade compatível com '+prev.unit+' ou desvincule o histórico.')
-  const same=prev||list.find(p=>key(p)===key({name:raw,unit}))||r.items.find(i=>key(i)===key({name:raw,unit}))
+  const name=prev?.name||val('name')||tidy(raw).slice(0,160)||raw
+  const same=prev||list.find(p=>key(p)===key({name,unit}))||r.items.find(i=>key(i)===key({name,unit}))
   const rate=Number(row.dataset.rate)
-  r.items.push({raw,name:same?.name||raw,cat:same?.cat||val('category'),qty,unit,cost,rate:rate>0&&Math.abs(rate*qty*100-cost)<=0.501?rate:cost/qty/100,sale:val('sale'),left:1,waste:0,updated:''})
+  r.items.push({raw,name:same?.name||name,cat:same?.cat||val('category'),qty,unit,cost,rate:rate>0&&Math.abs(rate*qty*100-cost)<=0.501?rate:cost/qty/100,sale:val('sale'),left:1,waste:0,updated:''})
  }
  validate(r)
  if(!$('#expected').value||cents($('#expected').value)!==total(r))throw Error('Confira o valor pago. A soma dos itens deve corresponder à nota.')
@@ -278,7 +283,8 @@ document.addEventListener('change',e=>safe(async()=>{
  if(el.id==='piece'){piece=Number(el.value);stock()}
  if(el.matches('.existing')){
   const row=el.closest('.receipt-line'),p=el.value===''?null:list[Number(el.value)]
-  row.querySelector('.category').disabled=!!p
+  row.querySelector('.category').disabled=row.querySelector('.name').disabled=!!p
+  row.querySelector('.name').value=p?p.name:tidy(row.querySelector('.raw').value).slice(0,160)
   if(p){row.querySelector('.category').value=p.cat;if(!row.querySelector('.raw').value)row.querySelector('.raw').value=p.name;if(base(row.querySelector('.unit').value)!==p.unit)row.querySelector('.unit').value=p.unit}
   calc()
  }
